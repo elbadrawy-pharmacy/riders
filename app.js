@@ -123,7 +123,7 @@ function newOrderSheet(photo, recent, onSave) {
   let sel = null, pay = 'cash';
   const m = modal(`<h3>أوردر جديد</h3><img class="prev" src="${photo}">
     <div class="row"><div><label>قيمة الفاتورة (جنيه)</label><input id="am" type="number" inputmode="decimal" min="0" step="0.5" dir="ltr"></div>
-    <div><label>رقم الفاتورة (اختياري)</label><input id="inv" inputmode="numeric" dir="ltr"></div></div>
+    <div><label>مرتجع (لو فيه)</label><input id="rt" type="number" inputmode="decimal" min="0" step="0.5" dir="ltr" placeholder="0"></div></div>
     <label>الدفع</label><div class="seg"><button data-pay="cash" class="on">💵 كاش</button><button data-pay="paid">✅ خالص</button></div>
     <div id="custBox" style="display:none"><label>اسم العميل</label><input id="cust"></div>
     <label>المنطقة</label><input id="zs" placeholder="🔍 دوّر على المنطقة…"><div id="zl"></div>
@@ -133,11 +133,10 @@ function newOrderSheet(photo, recent, onSave) {
   $('#zs', m).oninput = draw; draw();
   $$('[data-pay]', m).forEach(b => b.onclick = () => { pay = b.dataset.pay; $$('[data-pay]', m).forEach(x => x.classList.toggle('on', x === b)); $('#custBox', m).style.display = pay === 'paid' ? '' : 'none'; });
   $('#zok', m).onclick = () => {
-    const z = CFG.zones.find(z => z.n === sel), amount = parseFloat($('#am', m).value), inv = $('#inv', m).value.trim(), cust = $('#cust', m).value.trim();
-    const err = !(amount > 0) ? 'اكتب قيمة الفاتورة' : !z ? 'اختار المنطقة' : (pay === 'paid' && !cust) ? 'اكتب اسم العميل (الخالص)' : '';
+    const z = CFG.zones.find(z => z.n === sel), amount = parseFloat($('#am', m).value), ret = parseFloat($('#rt', m).value) || 0, cust = $('#cust', m).value.trim();
+    const err = !(amount > 0) ? 'اكتب قيمة الفاتورة' : (ret < 0 || ret > amount) ? 'المرتجع لازم يبقى أقل من قيمة الفاتورة' : !z ? 'اختار المنطقة' : (pay === 'paid' && !cust) ? 'اكتب اسم العميل (الخالص)' : '';
     if (err) { $('#nerr', m).textContent = err; return; }
-    if (inv && recent.some(o => o.inv === inv) && !confirm(`رقم الفاتورة ${inv} متسجّل قبل كده. تسجّله تاني؟`)) return;
-    m.remove(); onSave({ z, amount, inv, pay, cust });
+    m.remove(); onSave({ z, amount, ret, pay, cust });
   };
 }
 let audioCtx = null;
@@ -485,14 +484,14 @@ function showRider() {
   $('#cam').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     let data; try { data = await compress(f); } catch (err) { return toast(err.message); }
-    newOrderSheet(data, pOrders, ({ z, amount, inv, pay, cust }) => {
+    newOrderSheet(data, pOrders, ({ z, amount, ret, pay, cust }) => {
       const cur = [...outs, ...dels].filter(o => !o.voided), nd = dirOf(z.n), other = [...new Set(cur.map(o => dirOf(o.zone)).filter(d => d && d !== nd))];
       if (nd && other.length && !confirm(`⚠️ الأوردر ده اتجاه "${nd}" وانت معاك اتجاه "${other.join(' + ')}".
 القاعدة: اتجاه واحد في الطلعة. تسجله برضه؟ (هيوصل تنبيه للمدير)`)) return;
       const now = Date.now();
       const id = B.newId(); thumbs[id] = data;
       fire(B.set('photos', id, { uid: ME.uid, data, period: periodOf(now), ts: now }));
-      fire(B.set('orders', id, { uid: ME.uid, name: ME.name, branch: ME.branch || '', zone: z.n, pts: z.p, amount, pay, cust: cust || '', inv: inv || '', ret: 0, settled: false, status: 'out', tOut: now, tDel: null, tRet: null, period: periodOf(now), voided: false, locOut: lastPos || null }));
+      fire(B.set('orders', id, { uid: ME.uid, name: ME.name, branch: ME.branch || '', zone: z.n, pts: z.p, amount, pay, cust: cust || '', ret, settled: false, status: 'out', tOut: now, tDel: null, tRet: null, period: periodOf(now), voided: false, locOut: lastPos || null }));
       toast(`اتسجّل: ${z.n} · ${money(amount)} ج 🛵`); drawOrders();
     });
   };
