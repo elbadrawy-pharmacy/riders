@@ -1,9 +1,3 @@
-// Network-first: دايماً أحدث نسخة، ولو مفيش نت يفتح آخر نسخة محفوظة
-const C='riders-v1';
-self.addEventListener('install',e=>self.skipWaiting());
-self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',e=>{
-  const u=new URL(e.request.url);
-  if(e.request.method!=='GET'||u.origin!==location.origin)return;
-  e.respondWith(fetch(e.request).then(r=>{const c=r.clone();caches.open(C).then(x=>x.put(e.request,c));return r;}).catch(()=>caches.match(e.request)));
-});
+// التطبيق اتنقل لـ https://elbadrawy-riders.github.io — الـ service worker القديم بيشيل نفسه
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(self.registration.unregister().then(() => self.clients.matchAll()).then(cs => cs.forEach(c => c.navigate('https://elbadrawy-riders.github.io/')))));
