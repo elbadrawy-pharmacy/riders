@@ -33,7 +33,7 @@ service cloud.firestore {
         && request.resource.data.status == 'out' && request.resource.data.settled == false;
       allow update: if isAdmin() || (isOwner(resource.data)
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['status', 'tDel', 'tRet', 'locDel', 'ret', 'tDep']))
+             .hasOnly(['status', 'tDel', 'tRet', 'locDel', 'ret', 'tDep', 'retLoc', 'retNoLoc']))
         || (staffFor(resource.data) && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['reviewed', 'reviewedBy', 'reviewedAt', 'reviewNote']));
       allow delete: if isAdmin();
@@ -67,6 +67,19 @@ service cloud.firestore {
     }
 
     // تقفيل حساب المندوب (الفلوس) — المدير بس
+    match /queue/{uid} {
+      allow read: if active();
+      allow write: if active() && request.auth.uid == uid;
+    }
+
+    match /handovers/{id} {
+      allow read: if isAdmin() || isOwner(resource.data) || staffFor(resource.data);
+      allow create: if isOwner(request.resource.data) && request.resource.data.settled == false && request.resource.data.amount > 0;
+      allow update: if isAdmin() || (staffFor(resource.data) && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['confirmed', 'confirmedBy', 'confirmedAt', 'note']));
+      allow delete: if isAdmin();
+    }
+
     match /settlements/{id} {
       allow read: if isAdmin() || isOwner(resource.data);
       allow write: if isAdmin();
