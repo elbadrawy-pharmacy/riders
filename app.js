@@ -45,6 +45,7 @@ const median = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1;
 // مراجعة الأوردر: مكان التسليم قريب من المنطقة اللي المندوب اختارها؟
 function zoneCheck(o) {
   if (!o.locDel?.lat || NO_GEO_ZONES.includes(o.zone)) return null;
+  if ((o.locDel.acc || 0) > 300) return { weak: true, acc: o.locDel.acc };
   const c = GEO[o.zone]; if (!c) return null;
   const d = dist(c, o.locDel);
   let near = null, nd = Infinity;
@@ -75,7 +76,7 @@ function computeLegs(orders) {
     dl.forEach((o, i) => {
       const start = Math.max(o.tOut, i > 0 && dl[i - 1].tDel > o.tOut ? dl[i - 1].tDel : 0);
       const leg = (o.tDel - start) / 60000, e = expDel(o.zone);
-      out[o.id] = { del: Math.round(leg), delExp: e, delLate: leg > e + grace(e) ? Math.round(leg - e) : 0 };
+      out[o.id] = { del: Math.round(leg), delExp: e, delLate: leg > e + grace(e) ? Math.round(leg - e) : 0, fast: !NO_GEO_ZONES.includes(o.zone) && leg < 2 ? Math.round(leg * 60) : 0 };
     });
     const groups = {}; list.filter(o => o.tRet && o.tDel).forEach(o => (groups[o.tRet] ||= []).push(o));
     for (const [t, g] of Object.entries(groups)) {
@@ -401,7 +402,7 @@ function showRider() {
   const drawShift = () => {
     const [cls, txt] = GPS_TXT[gpsState];
     $('#shiftBox').innerHTML = openShift
-      ? `<div><b>الشيفت شغال</b> <span class="muted">من ${fmtT(openShift.start)} (${r1(shiftHours(openShift))} س)</span><div class="muted"><span class="dot ${cls}"></span>${txt}</div></div><button class="navy" id="endShift">إنهاء الشيفت</button>`
+      ? `<div><b>الشيفت شغال</b> <span class="muted">من ${fmtT(openShift.start)} (${r1(shiftHours(openShift))} س)</span><div class="muted"><span class="dot ${cls}"></span>${txt}</div>${lastPos && lastPos.acc > 300 ? `<div class="late">⚠️ اللوكيشن مش دقيق (±${km(lastPos.acc)} كم) — شغّل الـ GPS والموقع الدقيق للمتصفح</div>` : ''}</div><button class="navy" id="endShift">إنهاء الشيفت</button>`
       : `<div><b>الشيفت مقفول</b><div class="muted">ابدأ الشيفت علشان الساعات تتحسب واللوكيشن يشتغل</div></div><button class="ok" id="startShift">▶ بدء الشيفت</button>`;
     const s = $('#startShift'), e = $('#endShift');
     if (s) s.onclick = startShift;
@@ -541,6 +542,7 @@ function showAdmin() {
     all.forEach(o => {
       const L = LG[o.id] || {};
       if (o.status === 'out') { const ll = liveLeg(o, all); if (ll.late) list.push({ key: o.id + ':o', t: o.tOut, uid: o.uid, msg: `${o.name} — ${o.zone}: لسه ما سلّمش، متأخر ${ll.late} د (الطبيعي ~${ll.exp} د)` }); }
+      if (L.fast) list.push({ key: o.id + ':f', t: o.tDel, uid: o.uid, msg: `${o.name} — ${o.zone}: داس "سلّمت" بعد ${L.fast} ثانية بس من التصوير (مشكوك)` });
       if (L.delLate) list.push({ key: o.id + ':d', t: o.tDel, uid: o.uid, msg: `${o.name} — ${o.zone}: التسليم اتأخر ${L.delLate} د (الطبيعي ~${L.delExp} د، أخد ${L.del} د)` });
       if (L.retLate) list.push({ key: o.id + ':r', t: o.tRet, uid: o.uid, msg: `${o.name} — رجوع من ${o.zone}: اتأخر ${L.retLate} د (الطبيعي ~${L.retExp} د، أخد ${L.ret} د)` });
       const mx = mixedRun(o, all); if (mx) { const r = runOf(o, all); const first = r.reduce((a, b) => b.tOut < a.tOut ? b : a); if (first.id === o.id) list.push({ key: 'mix:' + o.uid + ':' + (o.tRet || first.id), t: Math.max(...r.map(x => x.tOut)), uid: o.uid, msg: `${o.name}: طلعة فيها أكتر من اتجاه (${mx.join(' + ')}) — ${r.map(x => x.zone).join('، ')}` }); }
@@ -573,7 +575,7 @@ function showAdmin() {
     await B.set('config', 'geo', { zones: z, learnedAt: Date.now() });
     // الأوقات الطبيعية لكل منطقة (الوسيط)
     const LG = computeLegs(all), dT = {}, rT = {};
-    all.forEach(o => { const L = LG[o.id]; if (!L) return; if (L.del != null && L.del > 0 && L.del < 180) (dT[o.zone] ||= []).push(L.del); if (L.ret != null && L.ret > 0 && L.ret < 180) (rT[o.zone] ||= []).push(L.ret); });
+    all.forEach(o => { const L = LG[o.id]; if (!L) return; if (L.del != null && !L.fast && L.del > 0 && L.del < 180) (dT[o.zone] ||= []).push(L.del); if (L.ret != null && L.ret > 0 && L.ret < 180) (rT[o.zone] ||= []).push(L.ret); });
     const tz = {}; new Set([...Object.keys(dT), ...Object.keys(rT)]).forEach(zn => { const t = {}; if ((dT[zn] || []).length >= LEARN_MIN) { t.del = Math.round(median(dT[zn])); t.nd = dT[zn].length; } if ((rT[zn] || []).length >= LEARN_MIN) { t.ret = Math.round(median(rT[zn])); t.nr = rT[zn].length; } if (t.del || t.ret) tz[zn] = t; });
     await B.set('config', 'times', { zones: tz, ts: Date.now() }); TIMES = tz;
     if (manual) toast(`اتحدّث مكان ${n} منطقة من التسليمات الفعلية`);
@@ -662,11 +664,11 @@ function showAdmin() {
       <div class="info"><div class="zn">${esc(o.zone)} <span class="pill o">${o.pts} ن</span> <span class="pill ${o.voided ? 'r' : st[o.status]?.[0]}">${o.voided ? 'ملغي' : st[o.status]?.[1]}</span></div>
       <div><span class="amt">${money(o.amount)} ج</span> ${o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>'}${o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : ''}${o.inv ? ` <span class="muted">فاتورة ${esc(o.inv)}</span>` : ''}${invCount[o.inv] > 1 ? ' <span class="pill r">رقم الفاتورة مكرر</span>' : ''}${o.settled ? ' <span class="pill g">اتقفل</span>' : ''}</div>
       <div class="muted">${esc(o.name)} · ${fmtD(o.tOut)} طلع ${fmtT(o.tOut)}${o.tDel ? ` · سلّم ${fmtT(o.tDel)}` : ''}${o.tRet ? ` · رجع ${fmtT(o.tRet)}` : ''}</div>
-      ${(() => { const L = LG[o.id]; if (!L) return o.status === 'out' ? (() => { const ll = liveLeg(o, orders); return ll.late ? `<div class="late">⏰ لسه معاه — متأخر ${ll.late} د</div>` : ''; })() : ''; return `<div class="${L.delLate ? 'late' : 'okt'}">مشوار التسليم ${L.del} د (الطبيعي ~${L.delExp})${L.delLate ? ` ⏰ اتأخر ${L.delLate} د` : ' ✓'}</div>` + (L.ret != null ? `<div class="${L.retLate ? 'late' : 'okt'}">الرجوع ${L.ret} د (الطبيعي ~${L.retExp})${L.retLate ? ` ⏰ اتأخر ${L.retLate} د` : ' ✓'}</div>` : ''); })()}
+      ${(() => { const L = LG[o.id]; if (!L) return o.status === 'out' ? (() => { const ll = liveLeg(o, orders); return ll.late ? `<div class="late">⏰ لسه معاه — متأخر ${ll.late} د</div>` : ''; })() : ''; return (L.fast ? `<div class="late">⚡ اتسلّم بعد ${L.fast} ثانية من التصوير — مشكوك</div>` : '') + `<div class="${L.delLate ? 'late' : 'okt'}">مشوار التسليم ${L.del} د (الطبيعي ~${L.delExp})${L.delLate ? ` ⏰ اتأخر ${L.delLate} د` : ' ✓'}</div>` + (L.ret != null ? `<div class="${L.retLate ? 'late' : 'okt'}">الرجوع ${L.ret} د (الطبيعي ~${L.retExp})${L.retLate ? ` ⏰ اتأخر ${L.retLate} د` : ' ✓'}</div>` : ''); })()}
       ${(() => { const mx = mixedRun(o, orders); return mx ? `<div class="late">🧭 الطلعة فيها أكتر من اتجاه: ${mx.map(esc).join(' + ')}</div>` : ''; })()}
       ${offlineAlone(o, orders) ? '<div class="late">⚠️ أوردر افلاين طلع لوحده</div>' : ''}
       ${o.voided ? `<div class="muted" style="color:var(--bad)">${esc(o.voidReason || 'مخالفة')}</div>` : ''}
-      ${(() => { const c = !o.voided && zoneCheck(o); return c ? (c.flag ? `<div style="color:#b35400;font-size:14px;font-weight:700">⚠️ اتسلّم على بُعد ${km(c.d)} كم من ${esc(o.zone)} — أقرب منطقة: ${esc(c.near)} (${(CFG.zones.find(z => z.n === c.near) || {}).p ?? '?'} ن)</div>` : `<div class="muted" style="color:var(--ok)">✓ مكان التسليم مطابق للمنطقة</div>`) : (o.status !== 'out' && !NO_GEO_ZONES.includes(o.zone) && !o.locDel ? '<div class="muted">لا يوجد لوكيشن للتسليم</div>' : ''); })()}
+      ${(() => { const c = !o.voided && zoneCheck(o); return c?.weak ? `<div class="late">📍 لوكيشن التسليم مش دقيق (±${km(c.acc)} كم) — الـ GPS عند المندوب مقفول</div>` : c ? (c.flag ? `<div style="color:#b35400;font-size:14px;font-weight:700">⚠️ اتسلّم على بُعد ${km(c.d)} كم من ${esc(o.zone)} — أقرب منطقة: ${esc(c.near)} (${(CFG.zones.find(z => z.n === c.near) || {}).p ?? '?'} ن)</div>` : `<div class="muted" style="color:var(--ok)">✓ مكان التسليم مطابق للمنطقة</div>`) : (o.status !== 'out' && !NO_GEO_ZONES.includes(o.zone) && !o.locDel ? '<div class="muted">لا يوجد لوكيشن للتسليم</div>' : ''); })()}
       <div class="row" style="margin-top:6px;flex-wrap:wrap"><button class="sm" data-ph="${o.id}">🧾 الريسيت</button><button class="sm" data-zn="${o.id}">✏️ المنطقة</button><button class="sm" data-mn="${o.id}">💵 القيمة</button>
       ${o.locDel?.lat ? `<a class="pill" target="_blank" href="https://www.google.com/maps?q=${o.locDel.lat},${o.locDel.lng}">📍 مكان التسليم</a>` : ''}
       ${o.voided ? `<button class="sm" data-unv="${o.id}">رجّع النقط</button>` : `<button class="sm bad" data-v="${o.id}">⛔ مخالفة</button>`}</div></div></div>`).join('');
@@ -814,11 +816,11 @@ function showAdmin() {
       if (!my.length && !hrs) return;
       const pts = sumOf(ok, 'pts'), cash = sumOf(ok.filter(o => o.pay !== 'paid'), 'amount') - sumOf(ok, 'ret');
       const lt = ok.map(o => LG[o.id]).filter(x => x && (x.delLate || x.retLate)), ltm = lt.reduce((a, x) => a + (x.delLate || 0) + (x.retLate || 0), 0);
-      const mixRuns = new Set(ok.filter(o => mixedRun(o, O)).map(o => o.tRet || 'cur')).size, off = ok.filter(o => offlineAlone(o, O)).length, fl = ok.filter(o => zoneCheck(o)?.flag).length, vd = my.filter(o => o.voided).length;
+      const fast = ok.filter(o => LG[o.id]?.fast).length, mixRuns = new Set(ok.filter(o => mixedRun(o, O)).map(o => o.tRet || 'cur')).size, off = ok.filter(o => offlineAlone(o, O)).length, fl = ok.filter(o => zoneCheck(o)?.flag).length, vd = my.filter(o => o.voided).length;
       tO += ok.length; tP += pts; tC += cash; tL += lt.length; tLm += ltm; nMix += mixRuns; nOff += off; nFlag += fl;
       lines.push(`🛵 *${u.name}*: ${ok.length} أوردر · ${pts} نقطة · ${r1(hrs)} س${hrs >= 0.25 ? ` · ${r2(pts / hrs)} ن/س` : ''}`);
       lines.push(`   💵 كاش صافي ${money(cash)} ج${my.some(o => o.status === 'out') ? ` · لسه معاه ${my.filter(o => o.status === 'out').length}` : ''}`);
-      const w = [lt.length ? `⏰ ${lt.length} تأخير (${ltm} د)` : '', mixRuns ? `🧭 ${mixRuns} طلعة خلط اتجاهات` : '', off ? `افلاين لوحده ${off}` : '', fl ? `⚠️ ${fl} منطقة مشكوك فيها` : '', vd ? `⛔ ${vd} مخالفة` : ''].filter(Boolean);
+      const w = [fast ? `⚡ ${fast} تسليم في ثواني (مشكوك)` : '', lt.length ? `⏰ ${lt.length} تأخير (${ltm} د)` : '', mixRuns ? `🧭 ${mixRuns} طلعة خلط اتجاهات` : '', off ? `افلاين لوحده ${off}` : '', fl ? `⚠️ ${fl} منطقة مشكوك فيها` : '', vd ? `⛔ ${vd} مخالفة` : ''].filter(Boolean);
       lines.push('   ' + (w.length ? w.join(' · ') : '✅ مفيش ملاحظات'));
     });
     lines.push('', `*الإجمالي*: ${tO} أوردر · ${tP} نقطة · كاش ${money(tC)} ج`, `⏰ تأخيرات: ${tL} (${tLm} د)${nMix ? ` · 🧭 خلط اتجاهات: ${nMix}` : ''}${nOff ? ` · افلاين لوحده: ${nOff}` : ''}${nFlag ? ` · مناطق مشكوك فيها: ${nFlag}` : ''}`);
