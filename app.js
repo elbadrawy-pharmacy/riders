@@ -211,7 +211,12 @@ async function FirebaseBackend(cfg) {
   const onErr = e => { console.error(e); toast('خطأ اتصال: ' + (e.code || e.message)); };
   return {
     mode: 'firebase',
-    async get(c, id) { const s = await F.getDoc(F.doc(fs, c, id)); return s.exists() ? s.data() : null; },
+    async get(c, id) {
+      const ref = F.doc(fs, c, id);
+      const t = new Promise((_, rej) => setTimeout(() => rej({ code: 'timeout' }), 8000));
+      let s; try { s = await Promise.race([F.getDoc(ref), t]); } catch (e) { if (e.code !== 'timeout') throw e; s = await F.getDocFromServer(ref); }
+      return s.exists() ? s.data() : null;
+    },
     set: (c, id, d, merge) => F.setDoc(F.doc(fs, c, id), d, merge ? { merge: true } : {}),
     add(c, d) { const ref = F.doc(F.collection(fs, c)); fire(F.setDoc(ref, d)); return Promise.resolve(ref.id); },
     del: (c, id) => F.deleteDoc(F.doc(fs, c, id)),
@@ -251,10 +256,17 @@ async function boot() {
   B.onAuth(uid => { if (!bootstrapping) enter(uid); });
 }
 
+const splash = msg => { app.innerHTML = `<div class="splash"><div>${LOGO(true)}<p>${esc(msg)}</p></div></div>`; };
 async function enter(uid) {
   cleanup();
   if (!uid) return showLogin();
-  let u; try { u = await B.get('users', uid); } catch (e) { u = null; }
+  splash('جاري الدخول…');
+  // بعد تسجيل الدخول مباشرة ممكن أول طلب يتأخر أو يترفض لحظياً — نحاول كذا مرة قبل ما نحكم
+  let u, err = null;
+  for (let i = 0; i < 4; i++) {
+    try { u = await B.get('users', uid); err = null; break; } catch (e) { err = e; splash('جاري الدخول… (بنحاول تاني)'); await new Promise(r => setTimeout(r, 1500 * (i + 1))); }
+  }
+  if (err) { app.innerHTML = `<div class="login"><div class="card" style="text-align:center">${LOGO(true)}<h2>مش قادر يوصل للسيرفر</h2><p class="muted">اتأكد من النت وحاول تاني</p><button class="navy" style="width:100%" onclick="location.reload()">إعادة المحاولة</button><button class="sm alt" style="color:var(--muted)" id="lo2">خروج</button></div></div>`; $('#lo2').onclick = () => B.signOut(); return; }
   if (!u) { await B.signOut(); return showLogin('الحساب ده مش متفعّل — كلّم المدير'); }
   if (!u.active) { await B.signOut(); return showLogin('الحساب ده موقوف'); }
   ME = { uid, ...u }; document.body.classList.remove('auth');
@@ -278,9 +290,9 @@ function showLogin(err) {
     $('#lerr').textContent = ''; $('#lgo').disabled = true;
     const u = cleanUser($('#lu').value), raw = $('#lp').value, p = cleanPass(raw);
     if (!u) { $('#lerr').textContent = 'اكتب اسم المستخدم بالإنجليزي'; $('#lgo').disabled = false; return; }
+    $('#lgo').textContent = 'جاري الدخول…';
     try { await B.signIn(u, p); }
-    catch (e) { try { if (raw !== p) await B.signIn(u, raw); else throw e; } catch (e2) { $('#lerr').textContent = authMsg(e2); } }
-    $('#lgo').disabled = false;
+    catch (e) { try { if (raw !== p) await B.signIn(u, raw); else throw e; } catch (e2) { $('#lerr').textContent = authMsg(e2); if ($('#lgo')) { $('#lgo').textContent = 'دخول'; $('#lgo').disabled = false; } } }
   };
   $('#lgo').onclick = go; $('#lp').onkeydown = e => e.key === 'Enter' && go();
   $('#setup').onclick = showSetup;
