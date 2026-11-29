@@ -281,11 +281,11 @@ let onCfg = null;
 function showLogin(err) {
   document.body.classList.add('auth');
   app.innerHTML = `<div class="login"><div class="card"><div class="head">${LOGO(true)}<h2>${BRAND}</h2><p class="muted" style="margin-top:0">تطبيق المناديب — سجّل دخولك</p></div><label>اسم المستخدم</label><input id="lu" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" dir="ltr">
-  <label>الباسورد</label><div style="position:relative"><input id="lp" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" dir="ltr" style="padding-left:46px"><button type="button" id="peek" class="sm" style="position:absolute;left:4px;top:4px;background:none;font-size:18px">👁</button></div>
+  <label>الباسورد</label><div style="position:relative"><input id="lp" type="text" class="masked" name="pin-code" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" dir="ltr" style="padding-left:46px"><button type="button" id="peek" class="sm" style="position:absolute;left:4px;top:4px;background:none;font-size:18px">👁</button></div>
   <p id="lerr" style="color:var(--bad);min-height:1em;margin:8px 0">${esc(err || '')}</p>
   <button class="navy" style="width:100%;padding:13px" id="lgo">دخول</button></div>
   <button class="sm alt" id="setup">أول مرة؟ إنشاء حساب المدير</button></div>`;
-  $('#peek').onclick = () => { const i = $('#lp'); i.type = i.type === 'password' ? 'text' : 'password'; };
+  $('#peek').onclick = () => { $('#lp').classList.toggle('masked'); $('#lp').focus(); };
   const go = async () => {
     $('#lerr').textContent = ''; $('#lgo').disabled = true;
     const u = cleanUser($('#lu').value), raw = $('#lp').value, p = cleanPass(raw);

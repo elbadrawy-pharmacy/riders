@@ -109,3 +109,6 @@ body.auth{background:var(--navy);min-height:100vh}html:has(body.auth){background
 .legend{font-size:12px;color:var(--muted)}
 .legend b{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline:6px 3px;vertical-align:middle}
 @media(max-width:520px){.board{grid-template-columns:1fr 1fr;gap:8px}.rcard{padding:8px;gap:6px}.rcard h4{font-size:14px}.cashbig{font-size:19px}.strip{grid-template-columns:repeat(3,1fr);gap:4px}.rcard .muted{font-size:12px}.mini .pill{font-size:11px;padding:1px 6px}}
+
+/* خانة الباسورد كنص متخفي — بتتفادى مشاكل خانات الباسورد في بعض أجهزة ويندوز/كروم */
+.masked{-webkit-text-security:disc;text-security:disc}
