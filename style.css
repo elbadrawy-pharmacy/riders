@@ -112,3 +112,5 @@ body.auth{background:var(--navy);min-height:100vh}html:has(body.auth){background
 
 /* خانة الباسورد كنص متخفي — بتتفادى مشاكل خانات الباسورد في بعض أجهزة ويندوز/كروم */
 .masked{-webkit-text-security:disc;text-security:disc}
+.runlbl{font-size:12px;font-weight:800;color:var(--navy);margin-top:2px}
+.runlbl.done{color:var(--muted);border-top:2px dashed var(--line);padding-top:8px;margin-top:4px}

@@ -74,7 +74,7 @@ function computeLegs(orders) {
   for (const list of Object.values(byU)) {
     const dl = list.filter(o => o.tDel).sort((a, b) => a.tDel - b.tDel);
     dl.forEach((o, i) => {
-      const start = Math.max(o.tOut, i > 0 && dl[i - 1].tDel > o.tOut ? dl[i - 1].tDel : 0);
+      const start = Math.max(o.tDep || o.tOut, i > 0 && dl[i - 1].tDel > o.tOut ? dl[i - 1].tDel : 0);
       const leg = (o.tDel - start) / 60000, e = expDel(o.zone);
       out[o.id] = { del: Math.round(leg), delExp: e, delLate: leg > e + grace(e) ? Math.round(leg - e) : 0, fast: !NO_GEO_ZONES.includes(o.zone) && leg < 2 ? Math.round(leg * 60) : 0 };
     });
@@ -89,7 +89,8 @@ function computeLegs(orders) {
 }
 // أوردر لسه مع المندوب: فاضل قد إيه / متأخر قد إيه
 function liveLeg(o, all) {
-  const start = Math.max(o.tOut, ...all.filter(x => x.uid === o.uid && x.tDel && x.tDel > o.tOut).map(x => x.tDel));
+  if (!o.tDep) { const w = (Date.now() - o.tOut) / 60000; return { waiting: true, wait: Math.round(w), leg: 0, exp: expDel(o.zone), left: expDel(o.zone), late: 0 }; }
+  const start = Math.max(o.tDep, ...all.filter(x => x.uid === o.uid && x.tDel && x.tDel > o.tOut).map(x => x.tDel));
   const leg = (Date.now() - start) / 60000, e = expDel(o.zone);
   return { leg: Math.round(leg), exp: e, left: Math.max(0, Math.round(e - leg)), late: leg > e + grace(e) ? Math.round(leg - e) : 0 };
 }
@@ -404,6 +405,7 @@ function showRider() {
     <section class="card shift" id="shiftBox"></section>
     <button class="big primary" id="newOrder">📷 صوّر ريسيت أوردر جديد</button>
     <input type="file" accept="image/*" capture="environment" id="cam" hidden>
+    <section id="depBox"></section>
     <section id="outBox"></section>
     <section id="retBox"></section>
     <section class="card" id="cashBox"></section>
@@ -443,15 +445,22 @@ function showRider() {
   const orderCard = (o, btn) => { const ll = o.status === 'out' ? liveLeg(o, [...outs, ...dels]) : null; return `<div class="order" data-id="${o.id}"><img class="th" data-th="${o.id}" alt="">
     <div class="info"><div class="zn">${esc(o.zone)} <span class="pill o">${o.pts} نقطة</span></div>
     <div><span class="amt">${money(o.amount)} ج</span> ${o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>'}${o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : ''}</div>
-    <div class="muted">${o.status === 'out' ? `طلع ${fmtT(o.tOut)} · ${ago(o.tOut)}` : `اتسلّم ${fmtT(o.tDel)}`}</div>
-    ${ll ? (ll.late ? `<div class="late">⏰ متأخر ${ll.late} د عن الطبيعي</div>` : `<div class="okt">الطبيعي توصل خلال ~${ll.left} د</div>`) : ''}</div>${btn}</div>`; };
+    <div class="muted">${o.status === 'out' ? (o.tDep ? `خرج ${fmtT(o.tDep)} · ${ago(o.tDep)}` : `صوّر ${fmtT(o.tOut)}`) : `اتسلّم ${fmtT(o.tDel)}`}</div>
+    ${ll ? (ll.waiting ? `<div class="muted">🏪 لسه في الصيدلية — دوس "خرجت" لما تتحرك</div>` : ll.late ? `<div class="late">⏰ متأخر ${ll.late} د عن الطبيعي</div>` : `<div class="okt">الطبيعي توصل خلال ~${ll.left} د</div>`) : ''}</div>${btn}</div>`; };
   const loadThumbs = () => $$('[data-th]').forEach(async im => { const id = im.dataset.th; if (!(id in thumbs)) { thumbs[id] = ''; const p = await B.get('photos', id).catch(() => null); thumbs[id] = p?.data || ''; } im.src = thumbs[id] || 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; });
 
   const drawOrders = () => {
+    const wait = outs.filter(o => !o.tDep && !o.voided);
+    $('#newOrder').textContent = wait.length ? `📷 ضيف ريسيت تاني للطلعة (معاك ${wait.length})` : '📷 صوّر ريسيت أوردر جديد';
+    $('#depBox').innerHTML = wait.length ? `<button class="big navy" id="depart" style="box-shadow:none">🛵 خرجت بالـ ${wait.length} أوردر</button><p class="muted" style="margin:-6px 0 12px;text-align:center">صوّر كل ريسيتات الطلعة الأول، وبعدين دوس "خرجت" وانت طالع</p>` : '';
+    const dp = $('#depart');
+    if (dp) dp.onclick = () => { const t = Date.now(); wait.forEach(o => fire(B.set('orders', o.id, { tDep: t }, true))); toast(`بالتوفيق 🛵 — ${wait.length} أوردر`); pushLive(); };
     $('#outBox').innerHTML = outs.length ? `<div class="card"><h3>🛵 معايا دلوقتي (${outs.length})</h3>${outs.sort((a, b) => a.tOut - b.tOut).map(o => orderCard(o, `<button class="ok" data-del="${o.id}">سلّمت ✅</button>`)).join('')}</div>` : '';
     $('#retBox').innerHTML = dels.length ? `<div class="card"><h3>اتسلّمت — مستني ترجع (${dels.length})</h3>${dels.sort((a, b) => a.tDel - b.tDel).map(o => orderCard(o, `<button class="sm" data-ret="${o.id}">↩︎ مرتجع</button>`)).join('')}<button class="big navy" id="back" style="margin:8px 0 0;box-shadow:none">🏠 وصلت الصيدلية</button></div>` : '';
     $$('[data-del]').forEach(b => b.onclick = () => {
       const id = b.dataset.del; b.disabled = true;
+      // لو نسي يدوس "خرجت": نعتبر إنه خرج وقت آخر ريسيت صوّره في الطلعة
+      const nd = outs.filter(o => !o.tDep); if (nd.length) { const t = Math.max(...nd.map(o => o.tOut)); nd.forEach(o => fire(B.set('orders', o.id, { tDep: t }, true))); }
       fire(B.set('orders', id, { status: 'delivered', tDel: Date.now(), locDel: lastPos || null }, true));
       navigator.geolocation?.getCurrentPosition(p => { lastPos = { lat: r6(p.coords.latitude), lng: r6(p.coords.longitude), acc: Math.round(p.coords.accuracy) }; fire(B.set('orders', id, { locDel: lastPos }, true)); pushLive(); }, () => { }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 20000 });
       toast(lastPos ? 'تم التسليم ✅' : 'تم التسليم ✅ — بس اللوكيشن مش شغال!', 'تراجع', () => fire(B.set('orders', id, { status: 'out', tDel: null, locDel: null }, true)));
@@ -515,7 +524,7 @@ function showRider() {
       const id = B.newId(); thumbs[id] = data;
       fire(B.set('photos', id, { uid: ME.uid, branch: ME.branch || '', data, period: periodOf(now), ts: now }));
       fire(B.set('orders', id, { uid: ME.uid, name: ME.name, branch: ME.branch || '', zone: z.n, pts: z.p, amount, pay, cust: cust || '', ret, settled: false, status: 'out', tOut: now, tDel: null, tRet: null, period: periodOf(now), voided: false, locOut: lastPos || null }));
-      toast(`اتسجّل: ${z.n} · ${money(amount)} ج 🛵`); drawOrders();
+      toast(`اتسجّل: ${z.n} · ${money(amount)} ج`, '➕ ريسيت تاني', () => { $('#cam').value = ''; $('#cam').click(); }); drawOrders();
     });
   };
 }
@@ -554,7 +563,14 @@ function boardHTML(groups, canReview) {
       <div><div class="muted">💵 معاه دلوقتي</div><div class="cashbig">${money(held)} ج</div>
       ${outs.length ? `<div class="muted">🛵 بره بـ ${outs.length} أوردر${sumOf(outs.filter(o => o.pay !== 'paid'), 'amount') ? ` · هيحصّل ${money(sumOf(outs.filter(o => o.pay !== 'paid'), 'amount'))} ج` : ''}</div>` : '<div class="muted">مفيش أوردرات بره</div>'}</div>
       <div class="mini"><span class="pill">${live.length} ريسيت النهارده</span><span class="pill o">${pts} نقطة</span>${pend ? `<span class="pill o">${pend} مستني</span>` : live.length ? '<span class="pill g">✓ اتراجع</span>' : ''}${iss ? `<span class="pill r">${iss} مشكلة</span>` : ''}</div>
-      ${today.length ? `<div class="strip">${today.slice(0, N).map(o => `<div class="tb ${tbClass(o)}" data-rc="${o.id}"><img data-ph-id="${o.id}" alt=""><span>${esc(o.zone)} · ${money(o.amount)}</span></div>`).join('')}${today.length > N ? `<div class="tb" data-more="${g.uid}" style="display:grid;place-items:center;font-weight:900;color:var(--navy)">+${today.length - N}</div>` : ''}</div>` : ''}
+      ${(() => {
+        const tile = o => `<div class="tb ${tbClass(o)}" data-rc="${o.id}"><img data-ph-id="${o.id}" alt=""><span>${esc(o.zone)} · ${money(o.amount)}</span></div>`;
+        const cur = today.filter(o => o.status !== 'returned' && !o.voided).sort((a, b) => a.tOut - b.tOut), fin = today.filter(o => o.status === 'returned' || o.voided);
+        const atPh = cur.length && cur.every(o => o.status === 'out' && !o.tDep);
+        const finShow = fin.slice(0, Math.max(0, N - cur.length));
+        return (cur.length ? `<div class="runlbl">${atPh ? '🏪 لسه في الصيدلية' : '🛵 الطلعة الحالية'} (${cur.length})</div><div class="strip">${cur.map(tile).join('')}</div>` : '')
+          + (fin.length ? `<div class="runlbl done">✓ خلصت ورجع (${fin.length})</div><div class="strip">${finShow.map(tile).join('')}${fin.length > finShow.length ? `<div class="tb" data-more="${g.uid}" style="display:grid;place-items:center;font-weight:900;color:var(--navy)">+${fin.length - finShow.length}</div>` : ''}</div>` : '');
+      })()}
       ${canReview && pend ? `<button class="ok sm" data-revall="${g.uid}">✓ راجعت كل ريسيتاته (${pend})</button>` : ''}</div>`;
   }).join('') + `</div>` + (groups.length ? '' : '<p class="muted">مفيش مناديب شغالين النهارده لسه</p>');
 }
@@ -577,23 +593,36 @@ function groupByRider(today, unsettled, uids) {
 
 // ================= شاشة الدكتور (مراجعة الريسيتات) =================
 function showStaff() {
-  let ds = workDay(), view = 'board', gR = '', gF = 'all', today = [], unsettled = [], known = null, unT = null;
+  let ds = workDay(), view = 'board', gR = '', gF = 'all', today = [], unsettled = [], known = null, knownRet = null, unT = null;
   const bf = ME.branch && ME.branch !== 'الكل' ? [['branch', '==', ME.branch]] : [];
   app.innerHTML = `
   <header class="top"><div class="brand">${LOGO()}<div><b>${BRAND}</b><small>مراجعة الريسيتات · ${esc(ME.name)} · ${ME.branch === 'الكل' ? 'كل الفروع' : 'فرع ' + esc(ME.branch || '')}</small></div></div><button class="ghost sm" id="logout">خروج</button></header>
   <main class="wrap wide">
-    <div class="filters"><div class="seg" style="flex:2"><button data-v="board" class="on">🛵 المناديب</button><button data-v="gallery">🧾 كل الصور</button></div><input type="date" id="sd" value="${ds}"></div>
+    <div class="filters"><div class="seg" style="flex:2"><button data-v="board" class="on">🛵 المناديب</button><button data-v="gallery">🧾 كل الصور</button></div><input type="date" id="sd" value="${ds}"><button class="sm" id="nOn" style="flex:0 0 auto">🔔 تنبيهات</button></div>
     <div class="card" id="sstats"></div><div id="sview"></div>
   </main>`;
   $('#logout').onclick = () => B.signOut();
   $$('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; $$('[data-v]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
-  $('#sd').onchange = e => { ds = e.target.value; known = null; listenDay(); };
+  $('#sd').onchange = e => { ds = e.target.value; known = null; knownRet = null; listenDay(); };
+  $('#nOn').onclick = async () => { try { const p = await Notification.requestPermission(); toast(p === 'granted' ? 'التنبيهات اتفعّلت 🔔' : 'المتصفح رفض التنبيهات'); beep(); } catch { toast('المتصفح ده مش بيدعم التنبيهات'); } };
   function listenDay() {
     unT && unT();
     const t0 = +new Date(ds + 'T06:00'), t1 = t0 + 86400e3;
     unT = B.listen('orders', [['period', '==', periodOf(t0)], ...bf], l => {
       today = l.filter(o => o.tOut >= t0 && o.tOut < t1);
       if (known) { const fresh = today.filter(o => !known.has(o.id)); if (fresh.length) { beep(); toast(`🧾 ريسيت جديد من ${fresh[0].name} — ${fresh[0].zone}`); } }
+      // المندوب وصل الصيدلية: كل مجموعة أوردرات رجعت مع بعض (نفس وقت الرجوع)
+      const rets = {}; today.filter(o => o.tRet && !o.voided).forEach(o => (rets[o.uid + ':' + o.tRet] ||= []).push(o));
+      if (knownRet) Object.entries(rets).forEach(([k, g]) => { if (!knownRet.has(k) && Date.now() - g[0].tRet < 30 * 60000) {
+        // نستنى ثانيتين لحد ما كل أوردرات الطلعة تتسجّل، وبعدين ننبّه مرة واحدة
+        setTimeout(() => {
+          const gg = today.filter(o => !o.voided && o.uid + ':' + o.tRet === k); if (!gg.length) return;
+          const cash = sumOf(gg.filter(o => o.pay !== 'paid'), 'amount') - sumOf(gg, 'ret'), msg = `🏠 ${gg[0].name} وصل الصيدلية — ${gg.length} أوردر · معاه ${money(cash)} ج`;
+          beep(); setTimeout(beep, 400); toast(msg);
+          try { if (window.Notification?.permission === 'granted') new Notification('🏠 مندوب وصل الصيدلية', { body: msg, icon: '../icon-192.png', tag: k }); } catch { }
+        }, 2500);
+      } });
+      knownRet = new Set(Object.keys(rets));
       known = new Set(today.map(o => o.id)); draw();
     });
   }
@@ -657,6 +686,7 @@ function showAdmin() {
     const LG = computeLegs(all);
     all.forEach(o => {
       const L = LG[o.id] || {};
+      if (o.status === 'out' && !o.tDep && Date.now() - o.tOut > 15 * 60000) list.push({ key: o.id + ':w', t: o.tOut, uid: o.uid, msg: `${o.name} — ${o.zone}: صوّر الريسيت من ${Math.round((Date.now() - o.tOut) / 60000)} د ولسه ما خرجش` });
       if (o.status === 'out') { const ll = liveLeg(o, all); if (ll.late) list.push({ key: o.id + ':o', t: o.tOut, uid: o.uid, msg: `${o.name} — ${o.zone}: لسه ما سلّمش، متأخر ${ll.late} د (الطبيعي ~${ll.exp} د)` }); }
       if (o.reviewed === 'issue') list.push({ key: o.id + ':rv', t: o.reviewedAt || o.tOut, uid: o.uid, msg: `🧾 ${o.reviewedBy || 'الصيدلية'} علّم على ريسيت ${o.name} (${o.zone}): ${o.reviewNote || 'فيه مشكلة'}` });
       if (L.fast) list.push({ key: o.id + ':f', t: o.tDel, uid: o.uid, msg: `${o.name} — ${o.zone}: داس "سلّمت" بعد ${L.fast} ثانية بس من التصوير (مشكوك)` });
