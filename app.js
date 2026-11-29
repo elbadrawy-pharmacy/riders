@@ -520,64 +520,98 @@ function showRider() {
   };
 }
 
+// ================= ريسيتات: مكونات مشتركة (المدير + الدكتور) =================
+const photoP = {};
+const loadPhoto = id => photoP[id] ||= B.get('photos', id).then(p => p?.data || '').catch(() => '');
+const fillThumbs = root => $$('[data-ph-id]', root).forEach(async im => { const d = await loadPhoto(im.dataset.phId); if (d) im.src = d; });
+const payPill = o => (o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>') + (o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : '');
+const reviewLine = o => o.reviewed === 'ok' ? `<div class="okt">✓ راجعها ${esc(o.reviewedBy || '')}</div>` : o.reviewed === 'issue' ? `<div class="late">⚠️ ${esc(o.reviewedBy || '')}: ${esc(o.reviewNote || '')}</div>` : '';
+const tbClass = o => o.voided ? 'void' : o.reviewed === 'ok' ? 'ok' : o.reviewed === 'issue' ? 'iss' : 'pend';
+const STATUS = { out: 'مع المندوب', delivered: 'اتسلّم', returned: 'رجع الصيدلية' };
+const setReview = (o, v, note) => fire(B.set('orders', o.id, v ? { reviewed: v, reviewedBy: ME.name, reviewedAt: Date.now(), reviewNote: note || '' } : { reviewed: null, reviewedBy: '', reviewedAt: null, reviewNote: '' }, true));
+function receiptModal(o, canReview) {
+  const m = modal(`<img class="fullimg" id="rmImg" alt="" style="min-height:120px;background:#f2f2f2">
+    <div style="margin-top:8px"><div class="zn">${esc(o.zone)} · <span class="amt">${money(o.amount)} ج</span> ${payPill(o)}</div>
+    <div class="muted">🛵 ${esc(o.name)} · صوّر ${fmtT(o.tOut)}${o.tDel ? ` · سلّم ${fmtT(o.tDel)}` : ''}${o.tRet ? ` · رجع ${fmtT(o.tRet)}` : ''} · <b>${STATUS[o.status] || ''}</b></div>${reviewLine(o)}</div>
+    ${canReview ? `<div class="row" style="margin-top:10px">${o.reviewed !== 'ok' ? '<button class="ok" id="rmOk">✓ اتراجع</button>' : ''}<button class="bad" id="rmIss">⚠️ فيه مشكلة</button>${o.reviewed ? '<button id="rmUn">تراجع</button>' : ''}</div>` : ''}`);
+  loadPhoto(o.id).then(d => { const i = $('#rmImg', m); if (!i) return; if (d) i.src = d; else i.outerHTML = '<p class="muted">الصورة مش موجودة</p>'; });
+  if (!canReview) return;
+  const ok = $('#rmOk', m), un = $('#rmUn', m);
+  if (ok) ok.onclick = () => { setReview(o, 'ok'); m.remove(); };
+  if (un) un.onclick = () => { setReview(o, null); m.remove(); };
+  $('#rmIss', m).onclick = () => { const n = prompt('إيه المشكلة؟ (مثلاً: القيمة غلط، صنف ناقص، الريسيت مش واضح)'); if (!n) return; setReview(o, 'issue', n.trim()); m.remove(); };
+}
+// لوحة المناديب: كارت لكل مندوب — الفلوس اللي معاه دلوقتي + ريسيتات النهارده
+// groups: [{uid, name, today:[], unsettled:[], status:{cls, html}}]
+function boardHTML(groups, canReview) {
+  return `<div class="legend">إطار الصورة: <b style="background:var(--orange)"></b>مستني مراجعة <b style="background:var(--ok)"></b>اتراجع <b style="background:var(--bad)"></b>فيه مشكلة</div><div class="board" style="margin-top:8px">` + groups.map(g => {
+    const today = g.today.slice().sort((a, b) => b.tOut - a.tOut), un = g.unsettled.filter(o => !o.voided);
+    const done = un.filter(o => o.status !== 'out'), outs = [...new Map([...un, ...today].filter(o => o.status === 'out' && !o.voided).map(o => [o.id, o])).values()];
+    const held = sumOf(done.filter(o => o.pay !== 'paid'), 'amount') - sumOf(done, 'ret');
+    const live = today.filter(o => !o.voided), pend = live.filter(o => !o.reviewed).length, iss = live.filter(o => o.reviewed === 'issue').length;
+    const pts = sumOf(live.filter(o => o.status !== 'out'), 'pts'), N = 8;
+    return `<div class="rcard ${g.status?.cls || ''}"><h4><span>🛵 ${esc(g.name)}</span>${g.status?.html || ''}</h4>
+      <div><div class="muted">💵 معاه دلوقتي</div><div class="cashbig">${money(held)} ج</div>
+      ${outs.length ? `<div class="muted">🛵 بره بـ ${outs.length} أوردر${sumOf(outs.filter(o => o.pay !== 'paid'), 'amount') ? ` · هيحصّل ${money(sumOf(outs.filter(o => o.pay !== 'paid'), 'amount'))} ج` : ''}</div>` : '<div class="muted">مفيش أوردرات بره</div>'}</div>
+      <div class="mini"><span class="pill">${live.length} ريسيت النهارده</span><span class="pill o">${pts} نقطة</span>${pend ? `<span class="pill o">${pend} مستني</span>` : live.length ? '<span class="pill g">✓ اتراجع</span>' : ''}${iss ? `<span class="pill r">${iss} مشكلة</span>` : ''}</div>
+      ${today.length ? `<div class="strip">${today.slice(0, N).map(o => `<div class="tb ${tbClass(o)}" data-rc="${o.id}"><img data-ph-id="${o.id}" alt=""><span>${esc(o.zone)} · ${money(o.amount)}</span></div>`).join('')}${today.length > N ? `<div class="tb" data-more="${g.uid}" style="display:grid;place-items:center;font-weight:900;color:var(--navy)">+${today.length - N}</div>` : ''}</div>` : ''}
+      ${canReview && pend ? `<button class="ok sm" data-revall="${g.uid}">✓ راجعت كل ريسيتاته (${pend})</button>` : ''}</div>`;
+  }).join('') + `</div>` + (groups.length ? '' : '<p class="muted">مفيش مناديب شغالين النهارده لسه</p>');
+}
+function bindBoard(root, groups, canReview, onMore) {
+  const all = groups.flatMap(g => g.today);
+  $$('[data-rc]', root).forEach(t => t.onclick = () => { const o = all.find(x => x.id === t.dataset.rc); o && receiptModal(o, canReview); });
+  $$('[data-more]', root).forEach(t => t.onclick = () => onMore(t.dataset.more));
+  $$('[data-revall]', root).forEach(b => b.onclick = () => { const g = groups.find(x => x.uid === b.dataset.revall).today.filter(o => !o.voided && !o.reviewed); if (confirm(`تعليم ${g.length} ريسيت لـ ${groups.find(x => x.uid === b.dataset.revall).name} إنهم اتراجعوا؟`)) g.forEach(o => setReview(o, 'ok')); });
+  fillThumbs(root);
+}
+function galleryHTML(list) {
+  return `<div class="gallery">${list.sort((a, b) => b.tOut - a.tOut).map(o => `<div class="tb ${tbClass(o)}" data-rc="${o.id}" style="aspect-ratio:3/4"><img data-ph-id="${o.id}" alt=""><span>🛵 ${esc(o.name)}<br>${esc(o.zone)} · ${money(o.amount)} ج · ${fmtT(o.tOut)}</span></div>`).join('')}</div>` + (list.length ? '' : '<p class="muted" style="text-align:center">مفيش ريسيتات</p>');
+}
+const workDay = () => new Date(Date.now() - 6 * 3600e3).toLocaleDateString('en-CA');
+function groupByRider(today, unsettled, uids) {
+  const names = {}; [...today, ...unsettled].forEach(o => names[o.uid] = o.name);
+  const ids = uids || [...new Set([...today, ...unsettled.filter(o => !o.voided)].map(o => o.uid))];
+  return ids.map(uid => ({ uid, name: names[uid] || '', today: today.filter(o => o.uid === uid), unsettled: unsettled.filter(o => o.uid === uid) }));
+}
+
 // ================= شاشة الدكتور (مراجعة الريسيتات) =================
 function showStaff() {
-  const dayStr = () => new Date(Date.now() - 6 * 3600e3).toLocaleDateString('en-CA');
-  let ds = dayStr(), filt = 'all', list = [], known = null, unsub = null; const openG = new Set();
-  const thumbs = {};
+  let ds = workDay(), view = 'board', gR = '', gF = 'all', today = [], unsettled = [], known = null, unT = null;
+  const bf = ME.branch && ME.branch !== 'الكل' ? [['branch', '==', ME.branch]] : [];
   app.innerHTML = `
   <header class="top"><div class="brand">${LOGO()}<div><b>${BRAND}</b><small>مراجعة الريسيتات · ${esc(ME.name)} · ${ME.branch === 'الكل' ? 'كل الفروع' : 'فرع ' + esc(ME.branch || '')}</small></div></div><button class="ghost sm" id="logout">خروج</button></header>
-  <main class="wrap">
-    <div class="filters"><input type="date" id="sd" value="${ds}"><select id="sf"><option value="all">كل الريسيتات</option><option value="pending">مستني مراجعة بس</option><option value="issue">فيه مشكلة بس</option></select></div>
-    <div class="card" id="sstats"></div><div id="slist"></div>
+  <main class="wrap wide">
+    <div class="filters"><div class="seg" style="flex:2"><button data-v="board" class="on">🛵 المناديب</button><button data-v="gallery">🧾 كل الصور</button></div><input type="date" id="sd" value="${ds}"></div>
+    <div class="card" id="sstats"></div><div id="sview"></div>
   </main>`;
   $('#logout').onclick = () => B.signOut();
-  $('#sf').onchange = e => { filt = e.target.value; draw(); };
-  $('#sd').onchange = e => { ds = e.target.value; known = null; listen(); };
-  function listen() {
-    unsub && unsub();
+  $$('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; $$('[data-v]').forEach(x => x.classList.toggle('on', x === b)); draw(); });
+  $('#sd').onchange = e => { ds = e.target.value; known = null; listenDay(); };
+  function listenDay() {
+    unT && unT();
     const t0 = +new Date(ds + 'T06:00'), t1 = t0 + 86400e3;
-    const f = [['period', '==', periodOf(t0)]]; if (ME.branch && ME.branch !== 'الكل') f.push(['branch', '==', ME.branch]);
-    unsub = B.listen('orders', f, l => {
-      list = l.filter(o => o.tOut >= t0 && o.tOut < t1 && !o.voided);
-      if (known) { const fresh = list.filter(o => !known.has(o.id)); if (fresh.length) { beep(); toast(`🧾 ريسيت جديد من ${fresh[0].name} — ${fresh[0].zone}`); } }
-      known = new Set(list.map(o => o.id)); draw();
+    unT = B.listen('orders', [['period', '==', periodOf(t0)], ...bf], l => {
+      today = l.filter(o => o.tOut >= t0 && o.tOut < t1);
+      if (known) { const fresh = today.filter(o => !known.has(o.id)); if (fresh.length) { beep(); toast(`🧾 ريسيت جديد من ${fresh[0].name} — ${fresh[0].zone}`); } }
+      known = new Set(today.map(o => o.id)); draw();
     });
   }
-  sub(() => unsub && unsub());
-  const st = { out: 'مع المندوب', delivered: 'اتسلّم', returned: 'رجع الصيدلية' };
+  sub(() => unT && unT());
+  sub(B.listen('orders', [['settled', '==', false], ...bf], l => { unsettled = l; draw(); }));
   function draw() {
-    const pend = list.filter(o => !o.reviewed), iss = list.filter(o => o.reviewed === 'issue');
-    $('#sstats').innerHTML = `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><div><b>${list.length}</b><span>أوردر</span></div><div><b style="color:var(--orink)">${pend.length}</b><span>مستني مراجعة</span></div><div><b style="color:var(--bad)">${iss.length}</b><span>فيه مشكلة</span></div></div>`;
-    const l = (filt === 'pending' ? pend : filt === 'issue' ? iss : list);
-    // تجميع حسب المندوب (شيفت اليوم)
-    const groups = {}; list.forEach(o => (groups[o.uid] ||= []).push(o));
-    const card = o => `<div class="order" style="flex-wrap:wrap"><img class="th" style="width:76px;height:76px;cursor:zoom-in" data-th="${o.id}" alt="">
-      <div class="info"><div class="zn">${esc(o.zone)} · <span class="amt">${money(o.amount)} ج</span> ${o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>'}${o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : ''}</div>
-      <div class="muted">صوّر ${fmtT(o.tOut)}${o.tDel ? ` · سلّم ${fmtT(o.tDel)}` : ''}${o.tRet ? ` · رجع ${fmtT(o.tRet)}` : ''} · <b>${st[o.status] || ''}</b></div>
-      ${o.reviewed === 'ok' ? `<div class="okt">✓ راجعها ${esc(o.reviewedBy || '')}</div>` : o.reviewed === 'issue' ? `<div class="late">⚠️ ${esc(o.reviewedBy || '')}: ${esc(o.reviewNote || '')}</div>` : ''}</div>
-      <div class="row" style="flex-basis:100%;margin-top:6px">${o.reviewed !== 'ok' ? `<button class="sm ok" data-ok="${o.id}">✓ اتراجع</button>` : ''}<button class="sm bad" data-iss="${o.id}">⚠️ مشكلة</button>${o.reviewed ? `<button class="sm" data-un="${o.id}">تراجع</button>` : ''}</div></div>`;
-    $('#slist').innerHTML = Object.entries(groups).map(([uid, g]) => {
-      g.sort((a, b) => a.tOut - b.tOut);
-      const show = g.filter(o => l.includes(o)), gp = g.filter(o => !o.reviewed), gi = g.filter(o => o.reviewed === 'issue');
-      const cash = sumOf(g.filter(o => o.pay !== 'paid' && o.status !== 'out'), 'amount') - sumOf(g, 'ret');
-      const open = openG.has(uid) || (openG.size === 0 && gp.length);
-      return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3"><h3 style="margin:0">🛵 ${esc(g[0].name)} <span class="muted">— شيفت ${fmtT(g[0].tOut)} لـ ${fmtT(g[g.length - 1].tRet || g[g.length - 1].tDel || g[g.length - 1].tOut)}</span></h3>
-        <div class="muted">${g.length} ريسيت · كاش صافي ${money(cash)} ج · ${gp.length ? `<b style="color:var(--orink)">${gp.length} مستني</b>` : '<b style="color:var(--ok)">✓ مفيش حاجة مستنية</b>'}${gi.length ? ` · <b style="color:var(--bad)">${gi.length} مشكلة</b>` : ''}</div></div>
-        <button class="sm" data-tg="${uid}" style="flex:0 0 auto">${open ? 'إخفاء ▲' : 'عرض ▼'}</button></div>
-        ${open ? `<div style="margin-top:10px">${show.map(card).join('') || '<p class="muted">مفيش حاجة في الفلتر ده</p>'}</div>${gp.length ? `<button class="ok" style="width:100%;margin-top:6px" data-all="${uid}">✓ راجعت كل ريسيتات الشيفت (${gp.length})</button>` : ''}` : ''}</div>`;
-    }).sort().join('') || `<p class="muted" style="text-align:center">مفيش ريسيتات في اليوم ده</p>`;
-    $$('[data-tg]').forEach(b => b.onclick = () => { const u = b.dataset.tg; if (openG.size === 0) Object.entries(groups).forEach(([k, g]) => { if (g.some(o => !o.reviewed)) openG.add(k); }); openG.has(u) ? openG.delete(u) : openG.add(u); if (openG.size === 0) openG.add('_none'); draw(); });
-    $$('[data-all]').forEach(b => b.onclick = () => { const g = groups[b.dataset.all].filter(o => !o.reviewed); if (!confirm(`تعليم ${g.length} ريسيت إنهم اتراجعوا؟`)) return; const t = Date.now(); g.forEach(o => fire(B.set('orders', o.id, { reviewed: 'ok', reviewedBy: ME.name, reviewedAt: t, reviewNote: '' }, true))); });
-    $$('[data-th]').forEach(async im => { const id = im.dataset.th; if (!(id in thumbs)) { thumbs[id] = ''; const p = await B.get('photos', id).catch(() => null); thumbs[id] = p?.data || ''; } if (thumbs[id]) im.src = thumbs[id]; im.onclick = () => thumbs[id] && modal(`<img class="fullimg" src="${thumbs[id]}">`); });
-    $$('[data-ok]').forEach(b => b.onclick = () => fire(B.set('orders', b.dataset.ok, { reviewed: 'ok', reviewedBy: ME.name, reviewedAt: Date.now(), reviewNote: '' }, true)));
-    $$('[data-un]').forEach(b => b.onclick = () => fire(B.set('orders', b.dataset.un, { reviewed: null, reviewedBy: '', reviewedAt: null, reviewNote: '' }, true)));
-    $$('[data-iss]').forEach(b => b.onclick = () => {
-      const n = prompt('إيه المشكلة؟ (مثلاً: القيمة غلط، صنف ناقص، الريسيت مش واضح)'); if (!n) return;
-      fire(B.set('orders', b.dataset.iss, { reviewed: 'issue', reviewedBy: ME.name, reviewedAt: Date.now(), reviewNote: n.trim() }, true));
-    });
+    const live = today.filter(o => !o.voided), pend = live.filter(o => !o.reviewed), iss = live.filter(o => o.reviewed === 'issue');
+    const groups = groupByRider(ds === workDay() ? today : today, ds === workDay() ? unsettled : []).sort((a, b) => b.today.length - a.today.length);
+    $('#sstats').innerHTML = `<div class="stats"><div><b>${groups.length}</b><span>مندوب</span></div><div><b>${live.length}</b><span>ريسيت</span></div><div><b style="color:var(--orink)">${pend.length}</b><span>مستني مراجعة</span></div><div><b style="color:var(--bad)">${iss.length}</b><span>فيه مشكلة</span></div></div>`;
+    if (view === 'board') { $('#sview').innerHTML = boardHTML(groups, true); bindBoard($('#sview'), groups, true, uid => { gR = uid; view = 'gallery'; $$('[data-v]').forEach(x => x.classList.toggle('on', x.dataset.v === 'gallery')); draw(); }); return; }
+    const names = [...new Map(today.map(o => [o.uid, o.name])).entries()];
+    const list = today.filter(o => (!gR || o.uid === gR) && (gF === 'all' || (gF === 'pend' ? !o.reviewed && !o.voided : o.reviewed === 'issue')));
+    $('#sview').innerHTML = `<div class="filters"><select id="gR"><option value="">كل المناديب</option>${names.map(([u, n]) => `<option value="${u}" ${u === gR ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+      <select id="gF"><option value="all">كل الريسيتات</option><option value="pend" ${gF === 'pend' ? 'selected' : ''}>مستني مراجعة</option><option value="iss" ${gF === 'iss' ? 'selected' : ''}>فيه مشكلة</option></select></div>` + galleryHTML(list);
+    $('#gR').onchange = e => { gR = e.target.value; draw(); }; $('#gF').onchange = e => { gF = e.target.value; draw(); };
+    bindBoard($('#sview'), [{ today: list }], true, () => { });
   }
-  listen();
+  listenDay();
 }
 
 // ================= شاشة المدير =================
@@ -588,7 +622,7 @@ function showAdmin() {
   let periodUnsubs = [], activeOut = [], built = null, map = null, markers = {}, fitted = false, fR = '', fS = '', settingsUsersHook = null;
   app.innerHTML = `
   <header class="top"><div class="brand">${LOGO()}<div><b>${BRAND}</b><small>إدارة المناديب · ${esc(ME.name)}</small></div></div><button class="ghost sm" id="logout">خروج</button></header>
-  <main class="wrap" id="view"></main>
+  <main class="wrap wide" id="view"></main>
   <nav class="tabs">${[['map', '🗺️', 'اللايف'], ['orders', '🧾', 'الأوردرات'], ['acc', '💰', 'الحساب'], ['report', '🏆', 'الترتيب والمرتب'], ['settings', '⚙️', 'الإعدادات']].map(([k, i, t]) => `<button data-tab="${k}"><i>${i}${k === 'map' ? '<span class="badge" id="alertBadge" style="display:none"></span>' : ''}</i>${t}</button>`).join('')}</nav>`;
   $('#logout').onclick = () => B.signOut();
   $$('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(true); });
@@ -613,7 +647,7 @@ function showAdmin() {
     if (Date.now() - (g.learnedAt || 0) > 12 * 3600e3) learnZones(false);
   }));
   sub(B.listen('orders', [['period', '==', periodOf()]], l => { curOrders = l; checkAlerts(); if (tab === 'map') drawMap(); }));
-  sub(B.listen('orders', [['settled', '==', false]], l => { unsettled = l; if (tab === 'acc') render(); }));
+  sub(B.listen('orders', [['settled', '==', false]], l => { unsettled = l; if (tab === 'acc') render(); if (tab === 'map') drawMap(); }));
   ticker = setInterval(() => { checkAlerts(); if (tab === 'map') drawMap(); }, 60000);
 
   // ---------- تنبيهات التأخير ----------
@@ -679,7 +713,7 @@ function showAdmin() {
   // ---------- اللايف ----------
   function buildMap() {
     built = 'map'; map = null; markers = {};
-    $('#view').innerHTML = `<div class="row" style="margin-bottom:8px"><button class="sm" id="zToggle">📍 إظهار المناطق</button><button class="sm" id="zLearn">🔄 تعلّم المناطق والأوقات</button><button class="sm" id="nOn">🔔 تنبيهات الكمبيوتر</button></div><div id="map"></div><p class="muted" id="zHint" style="display:none">🟠 دبوس تقريبي · 🟢 اتعلّم من التسليمات · 🔵 انت ثبّته. اسحب أي دبوس لمكانه الصح.</p><div class="card alerts" id="alertBox"></div><div class="card"><h3>المناديب</h3><div id="liveList"></div></div>`;
+    $('#view').innerHTML = `<div id="boardBox"></div><div class="card alerts" id="alertBox"></div><div class="row" style="margin-bottom:8px"><button class="sm" id="zToggle">📍 إظهار المناطق</button><button class="sm" id="zLearn">🔄 تعلّم المناطق والأوقات</button><button class="sm" id="nOn">🔔 تنبيهات الكمبيوتر</button></div><div id="map"></div><p class="muted" id="zHint" style="display:none">🟠 دبوس تقريبي · 🟢 اتعلّم من التسليمات · 🔵 انت ثبّته. اسحب أي دبوس لمكانه الصح.</p><details class="card"><summary><b>📍 أماكن المناديب (تفاصيل)</b></summary><div id="liveList" style="margin-top:8px"></div></details>`;
     $('#zLearn').onclick = () => learnZones(true);
     $('#nOn').onclick = async () => { try { const p = await Notification.requestPermission(); toast(p === 'granted' ? 'التنبيهات اتفعّلت 🔔' : 'المتصفح رفض التنبيهات'); beep(); } catch { toast('المتصفح ده مش بيدعم التنبيهات'); } };
     $('#zToggle').onclick = () => { showZones = !showZones; $('#zToggle').textContent = showZones ? '📍 إخفاء المناطق' : '📍 إظهار المناطق'; $('#zHint').style.display = showZones ? '' : 'none'; drawZonePins(); };
@@ -701,6 +735,17 @@ function showAdmin() {
       ${out.length ? `<div class="muted">معاه: ${out.map(o => `${esc(o.zone)} (${ago(o.tOut)})`).join('، ')}</div>` : (sh ? '<div class="muted">مفيش أوردرات معاه</div>' : '')}</div>
       ${l?.lat ? `<a class="pill" target="_blank" href="https://www.google.com/maps?q=${l.lat},${l.lng}">افتح على الخريطة</a>` : ''}</div>`;
     }).join('') || '<p class="muted">مفيش مناديب — ضيفهم من الإعدادات</p>';
+    // لوحة المناديب
+    const t0 = +new Date(workDay() + 'T06:00'), todayO = curOrders.filter(o => o.tOut >= t0);
+    const groups = groupByRider(todayO, unsettled, riders().filter(u => u.active).map(u => u.id)).map(g => {
+      const u = users.find(x => x.id === g.uid), l = live.find(x => x.id === g.uid), sh = openShifts.find(s => s.uid === g.uid);
+      const stale = !l?.ts || Date.now() - l.ts > STALE_MIN * 60000;
+      g.name = u?.name || g.name;
+      g.status = sh ? { cls: stale || l?.hiddenAt ? 'away' : 'on', html: `<span class="pill ${stale || l?.hiddenAt ? 'o' : 'g'}" title="${l?.ts ? 'آخر لوكيشن ' + ago(l.ts) : ''}">${l?.hiddenAt ? '📵 قافل التطبيق' : stale ? '⚠️ لوكيشن قديم' : '● في الشيفت'}</span>` } : { cls: '', html: '<span class="pill">خارج الشيفت</span>' };
+      return g;
+    }).sort((a, b) => (b.status.cls ? 1 : 0) - (a.status.cls ? 1 : 0) || b.today.length - a.today.length);
+    $('#boardBox').innerHTML = boardHTML(groups, true);
+    bindBoard($('#boardBox'), groups, true, uid => { const g = groups.find(x => x.uid === uid); const m = modal(`<h3>ريسيتات ${esc(g.name)} النهارده</h3>` + galleryHTML(g.today)); bindBoard(m, [g], true, () => { }); });
     const today = lastAlerts.filter(a => new Date(a.t).toDateString() === new Date().toDateString());
     $('#alertBox').innerHTML = `<h3>⏰ تنبيهات النهارده (${today.length})</h3>` + (today.map(a => `<div class="order"><div class="info"><div>${esc(a.msg)}</div><div class="muted">${fmtT(a.t)}</div></div></div>`).join('') || '<p class="muted">مفيش تنبيهات 👌</p>');
     if (!map) return;

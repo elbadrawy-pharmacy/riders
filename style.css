@@ -92,3 +92,20 @@ body.auth{background:var(--navy);min-height:100vh}html:has(body.auth){background
 .acc-grid{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}
 .grand{background:var(--orange);color:var(--navy);font-size:26px;font-weight:900;text-align:center;border-radius:12px;padding:10px;margin:10px 0}
 .badge{display:inline-block;min-width:18px;height:18px;border-radius:9px;background:#c0392b;color:#fff;font-size:11px;line-height:18px;padding:0 4px;margin-inline-start:2px}
+.wrap.wide{max-width:1500px}
+.board{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px;margin-bottom:12px}
+.rcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;border-top:4px solid var(--line)}
+.rcard.on{border-top-color:var(--ok)}.rcard.away{border-top-color:#e0a100}
+.rcard h4{margin:0;display:flex;justify-content:space-between;align-items:center;gap:6px;color:var(--navy);font-size:16px}
+.cashbig{font-size:24px;font-weight:900;color:var(--orink);line-height:1.2}
+.mini{display:flex;gap:5px;flex-wrap:wrap}
+.strip{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tb{position:relative;aspect-ratio:3/4;border-radius:8px;overflow:hidden;background:#eef1f6;border:3px solid #e1e4ec;cursor:pointer}
+.tb img{width:100%;height:100%;object-fit:cover;display:block}
+.tb.pend{border-color:var(--orange)}.tb.ok{border-color:var(--ok)}.tb.iss{border-color:var(--bad)}.tb.void{opacity:.4}
+.tb span{position:absolute;bottom:0;inset-inline:0;background:rgba(4,17,49,.78);color:#fff;font-size:11px;text-align:center;padding:2px 1px;white-space:nowrap;overflow:hidden}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.gallery .tb span{font-size:12px;white-space:normal}
+.legend{font-size:12px;color:var(--muted)}
+.legend b{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline:6px 3px;vertical-align:middle}
+@media(max-width:520px){.board{grid-template-columns:1fr 1fr;gap:8px}.rcard{padding:8px;gap:6px}.rcard h4{font-size:14px}.cashbig{font-size:19px}.strip{grid-template-columns:repeat(3,1fr);gap:4px}.rcard .muted{font-size:12px}.mini .pill{font-size:11px;padding:1px 6px}}
