@@ -234,7 +234,10 @@ async function FirebaseBackend(cfg) {
 
 const AUTH_ERR = { 'auth/invalid-credential': 'اسم المستخدم أو الباسورد غلط', 'auth/wrong-password': 'الباسورد غلط', 'auth/user-not-found': 'اسم المستخدم مش موجود', 'auth/email-already-in-use': 'اسم المستخدم ده موجود قبل كده', 'auth/weak-password': 'الباسورد لازم 6 حروف/أرقام على الأقل', 'auth/too-many-requests': 'محاولات كتير — استنى شوية', 'auth/network-request-failed': 'مفيش إنترنت', 'permission-denied': 'مش مسموح' };
 const authMsg = e => AUTH_ERR[e?.code] || (e?.code || e?.message || 'خطأ');
-const cleanUser = u => u.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+// الأرقام العربي (١٢٣) والفارسي بتتحول لإنجليزي علشان الموبايل والكمبيوتر يكتبوا نفس الباسورد
+const toEn = s => String(s || '').replace(/[٠-٩]/g, d => d.charCodeAt(0) - 1632).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 1776);
+const cleanUser = u => toEn(u).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+const cleanPass = p => toEn(p).trim();
 
 // ================= تشغيل =================
 let B, ME, CFG, unsubs = [], ticker = null, bootstrapping = false;
@@ -265,12 +268,20 @@ let onCfg = null;
 
 function showLogin(err) {
   document.body.classList.add('auth');
-  app.innerHTML = `<div class="login"><div class="card"><div class="head">${LOGO(true)}<h2>${BRAND}</h2><p class="muted" style="margin-top:0">تطبيق المناديب — سجّل دخولك</p></div><label>اسم المستخدم</label><input id="lu" autocapitalize="off" autocomplete="username" dir="ltr">
-  <label>الباسورد</label><input id="lp" type="password" autocomplete="current-password" dir="ltr">
+  app.innerHTML = `<div class="login"><div class="card"><div class="head">${LOGO(true)}<h2>${BRAND}</h2><p class="muted" style="margin-top:0">تطبيق المناديب — سجّل دخولك</p></div><label>اسم المستخدم</label><input id="lu" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" dir="ltr">
+  <label>الباسورد</label><div style="position:relative"><input id="lp" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" dir="ltr" style="padding-left:46px"><button type="button" id="peek" class="sm" style="position:absolute;left:4px;top:4px;background:none;font-size:18px">👁</button></div>
   <p id="lerr" style="color:var(--bad);min-height:1em;margin:8px 0">${esc(err || '')}</p>
   <button class="navy" style="width:100%;padding:13px" id="lgo">دخول</button></div>
   <button class="sm alt" id="setup">أول مرة؟ إنشاء حساب المدير</button></div>`;
-  const go = async () => { $('#lerr').textContent = ''; $('#lgo').disabled = true; try { await B.signIn(cleanUser($('#lu').value), $('#lp').value); } catch (e) { $('#lerr').textContent = authMsg(e); } $('#lgo').disabled = false; };
+  $('#peek').onclick = () => { const i = $('#lp'); i.type = i.type === 'password' ? 'text' : 'password'; };
+  const go = async () => {
+    $('#lerr').textContent = ''; $('#lgo').disabled = true;
+    const u = cleanUser($('#lu').value), raw = $('#lp').value, p = cleanPass(raw);
+    if (!u) { $('#lerr').textContent = 'اكتب اسم المستخدم بالإنجليزي'; $('#lgo').disabled = false; return; }
+    try { await B.signIn(u, p); }
+    catch (e) { try { if (raw !== p) await B.signIn(u, raw); else throw e; } catch (e2) { $('#lerr').textContent = authMsg(e2); } }
+    $('#lgo').disabled = false;
+  };
   $('#lgo').onclick = go; $('#lp').onkeydown = e => e.key === 'Enter' && go();
   $('#setup').onclick = showSetup;
 }
@@ -281,7 +292,7 @@ function showSetup() {
   <label>الباسورد (6 على الأقل)</label><input id="sp" type="password" dir="ltr"><p id="serr" style="color:var(--bad)"></p>
   <button class="primary" style="width:100%" id="sgo">إنشاء</button>`);
   $('#sgo', m).onclick = async () => {
-    const u = cleanUser($('#su', m).value), p = $('#sp', m).value, n = $('#sn', m).value.trim();
+    const u = cleanUser($('#su', m).value), p = cleanPass($('#sp', m).value), n = $('#sn', m).value.trim();
     if (!u || !n) return $('#serr', m).textContent = 'اكتب الاسم واسم المستخدم';
     bootstrapping = true; $('#sgo', m).disabled = true;
     try {
@@ -913,7 +924,7 @@ function showAdmin() {
     };
     drawU(); settingsUsersHook = drawU;
     $('#nadd').onclick = async () => {
-      const n = $('#nn').value.trim(), u = cleanUser($('#nu').value), p = $('#np').value;
+      const n = $('#nn').value.trim(), u = cleanUser($('#nu').value), p = cleanPass($('#np').value);
       if (!n || !u) return $('#nerr').textContent = 'اكتب الاسم واسم المستخدم';
       $('#nadd').disabled = true; $('#nerr').textContent = '';
       try { const uid = await B.adminCreate(u, p); await B.set('users', uid, { name: n, username: u, role: $('#nr').value, branch: $('#nb').value, active: true, createdAt: Date.now() }); toast(`اتضاف ${n} ✅ — يدخل بـ ${u}`); $('#nn').value = $('#nu').value = $('#np').value = ''; }
