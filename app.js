@@ -259,7 +259,7 @@ async function enter(uid) {
   if (!CFG) { CFG = defaultCfg(); if (ME.role === 'admin') await B.set('config', 'main', CFG); }
   sub(B.listenDoc('config', 'main', c => { if (c) { CFG = c; onCfg && onCfg(); } }));
   sub(B.listenDoc('config', 'times', t => { TIMES = t?.zones || {}; }));
-  ME.role === 'admin' ? showAdmin() : showRider();
+  ME.role === 'admin' ? showAdmin() : ME.role === 'staff' ? showStaff() : showRider();
 }
 let onCfg = null;
 
@@ -490,11 +490,71 @@ function showRider() {
 القاعدة: اتجاه واحد في الطلعة. تسجله برضه؟ (هيوصل تنبيه للمدير)`)) return;
       const now = Date.now();
       const id = B.newId(); thumbs[id] = data;
-      fire(B.set('photos', id, { uid: ME.uid, data, period: periodOf(now), ts: now }));
+      fire(B.set('photos', id, { uid: ME.uid, branch: ME.branch || '', data, period: periodOf(now), ts: now }));
       fire(B.set('orders', id, { uid: ME.uid, name: ME.name, branch: ME.branch || '', zone: z.n, pts: z.p, amount, pay, cust: cust || '', ret, settled: false, status: 'out', tOut: now, tDel: null, tRet: null, period: periodOf(now), voided: false, locOut: lastPos || null }));
       toast(`اتسجّل: ${z.n} · ${money(amount)} ج 🛵`); drawOrders();
     });
   };
+}
+
+// ================= شاشة الدكتور (مراجعة الريسيتات) =================
+function showStaff() {
+  const dayStr = () => new Date(Date.now() - 6 * 3600e3).toLocaleDateString('en-CA');
+  let ds = dayStr(), filt = 'all', list = [], known = null, unsub = null; const openG = new Set();
+  const thumbs = {};
+  app.innerHTML = `
+  <header class="top"><div class="brand">${LOGO()}<div><b>${BRAND}</b><small>مراجعة الريسيتات · ${esc(ME.name)} · ${ME.branch === 'الكل' ? 'كل الفروع' : 'فرع ' + esc(ME.branch || '')}</small></div></div><button class="ghost sm" id="logout">خروج</button></header>
+  <main class="wrap">
+    <div class="filters"><input type="date" id="sd" value="${ds}"><select id="sf"><option value="all">كل الريسيتات</option><option value="pending">مستني مراجعة بس</option><option value="issue">فيه مشكلة بس</option></select></div>
+    <div class="card" id="sstats"></div><div id="slist"></div>
+  </main>`;
+  $('#logout').onclick = () => B.signOut();
+  $('#sf').onchange = e => { filt = e.target.value; draw(); };
+  $('#sd').onchange = e => { ds = e.target.value; known = null; listen(); };
+  function listen() {
+    unsub && unsub();
+    const t0 = +new Date(ds + 'T06:00'), t1 = t0 + 86400e3;
+    const f = [['period', '==', periodOf(t0)]]; if (ME.branch && ME.branch !== 'الكل') f.push(['branch', '==', ME.branch]);
+    unsub = B.listen('orders', f, l => {
+      list = l.filter(o => o.tOut >= t0 && o.tOut < t1 && !o.voided);
+      if (known) { const fresh = list.filter(o => !known.has(o.id)); if (fresh.length) { beep(); toast(`🧾 ريسيت جديد من ${fresh[0].name} — ${fresh[0].zone}`); } }
+      known = new Set(list.map(o => o.id)); draw();
+    });
+  }
+  sub(() => unsub && unsub());
+  const st = { out: 'مع المندوب', delivered: 'اتسلّم', returned: 'رجع الصيدلية' };
+  function draw() {
+    const pend = list.filter(o => !o.reviewed), iss = list.filter(o => o.reviewed === 'issue');
+    $('#sstats').innerHTML = `<div class="stats" style="grid-template-columns:repeat(3,1fr)"><div><b>${list.length}</b><span>أوردر</span></div><div><b style="color:var(--orink)">${pend.length}</b><span>مستني مراجعة</span></div><div><b style="color:var(--bad)">${iss.length}</b><span>فيه مشكلة</span></div></div>`;
+    const l = (filt === 'pending' ? pend : filt === 'issue' ? iss : list);
+    // تجميع حسب المندوب (شيفت اليوم)
+    const groups = {}; list.forEach(o => (groups[o.uid] ||= []).push(o));
+    const card = o => `<div class="order" style="flex-wrap:wrap"><img class="th" style="width:76px;height:76px;cursor:zoom-in" data-th="${o.id}" alt="">
+      <div class="info"><div class="zn">${esc(o.zone)} · <span class="amt">${money(o.amount)} ج</span> ${o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>'}${o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : ''}</div>
+      <div class="muted">صوّر ${fmtT(o.tOut)}${o.tDel ? ` · سلّم ${fmtT(o.tDel)}` : ''}${o.tRet ? ` · رجع ${fmtT(o.tRet)}` : ''} · <b>${st[o.status] || ''}</b></div>
+      ${o.reviewed === 'ok' ? `<div class="okt">✓ راجعها ${esc(o.reviewedBy || '')}</div>` : o.reviewed === 'issue' ? `<div class="late">⚠️ ${esc(o.reviewedBy || '')}: ${esc(o.reviewNote || '')}</div>` : ''}</div>
+      <div class="row" style="flex-basis:100%;margin-top:6px">${o.reviewed !== 'ok' ? `<button class="sm ok" data-ok="${o.id}">✓ اتراجع</button>` : ''}<button class="sm bad" data-iss="${o.id}">⚠️ مشكلة</button>${o.reviewed ? `<button class="sm" data-un="${o.id}">تراجع</button>` : ''}</div></div>`;
+    $('#slist').innerHTML = Object.entries(groups).map(([uid, g]) => {
+      g.sort((a, b) => a.tOut - b.tOut);
+      const show = g.filter(o => l.includes(o)), gp = g.filter(o => !o.reviewed), gi = g.filter(o => o.reviewed === 'issue');
+      const cash = sumOf(g.filter(o => o.pay !== 'paid' && o.status !== 'out'), 'amount') - sumOf(g, 'ret');
+      const open = openG.has(uid) || (openG.size === 0 && gp.length);
+      return `<div class="card"><div class="row" style="align-items:center"><div style="flex:3"><h3 style="margin:0">🛵 ${esc(g[0].name)} <span class="muted">— شيفت ${fmtT(g[0].tOut)} لـ ${fmtT(g[g.length - 1].tRet || g[g.length - 1].tDel || g[g.length - 1].tOut)}</span></h3>
+        <div class="muted">${g.length} ريسيت · كاش صافي ${money(cash)} ج · ${gp.length ? `<b style="color:var(--orink)">${gp.length} مستني</b>` : '<b style="color:var(--ok)">✓ مفيش حاجة مستنية</b>'}${gi.length ? ` · <b style="color:var(--bad)">${gi.length} مشكلة</b>` : ''}</div></div>
+        <button class="sm" data-tg="${uid}" style="flex:0 0 auto">${open ? 'إخفاء ▲' : 'عرض ▼'}</button></div>
+        ${open ? `<div style="margin-top:10px">${show.map(card).join('') || '<p class="muted">مفيش حاجة في الفلتر ده</p>'}</div>${gp.length ? `<button class="ok" style="width:100%;margin-top:6px" data-all="${uid}">✓ راجعت كل ريسيتات الشيفت (${gp.length})</button>` : ''}` : ''}</div>`;
+    }).sort().join('') || `<p class="muted" style="text-align:center">مفيش ريسيتات في اليوم ده</p>`;
+    $$('[data-tg]').forEach(b => b.onclick = () => { const u = b.dataset.tg; if (openG.size === 0) Object.entries(groups).forEach(([k, g]) => { if (g.some(o => !o.reviewed)) openG.add(k); }); openG.has(u) ? openG.delete(u) : openG.add(u); if (openG.size === 0) openG.add('_none'); draw(); });
+    $$('[data-all]').forEach(b => b.onclick = () => { const g = groups[b.dataset.all].filter(o => !o.reviewed); if (!confirm(`تعليم ${g.length} ريسيت إنهم اتراجعوا؟`)) return; const t = Date.now(); g.forEach(o => fire(B.set('orders', o.id, { reviewed: 'ok', reviewedBy: ME.name, reviewedAt: t, reviewNote: '' }, true))); });
+    $$('[data-th]').forEach(async im => { const id = im.dataset.th; if (!(id in thumbs)) { thumbs[id] = ''; const p = await B.get('photos', id).catch(() => null); thumbs[id] = p?.data || ''; } if (thumbs[id]) im.src = thumbs[id]; im.onclick = () => thumbs[id] && modal(`<img class="fullimg" src="${thumbs[id]}">`); });
+    $$('[data-ok]').forEach(b => b.onclick = () => fire(B.set('orders', b.dataset.ok, { reviewed: 'ok', reviewedBy: ME.name, reviewedAt: Date.now(), reviewNote: '' }, true)));
+    $$('[data-un]').forEach(b => b.onclick = () => fire(B.set('orders', b.dataset.un, { reviewed: null, reviewedBy: '', reviewedAt: null, reviewNote: '' }, true)));
+    $$('[data-iss]').forEach(b => b.onclick = () => {
+      const n = prompt('إيه المشكلة؟ (مثلاً: القيمة غلط، صنف ناقص، الريسيت مش واضح)'); if (!n) return;
+      fire(B.set('orders', b.dataset.iss, { reviewed: 'issue', reviewedBy: ME.name, reviewedAt: Date.now(), reviewNote: n.trim() }, true));
+    });
+  }
+  listen();
 }
 
 // ================= شاشة المدير =================
@@ -541,6 +601,7 @@ function showAdmin() {
     all.forEach(o => {
       const L = LG[o.id] || {};
       if (o.status === 'out') { const ll = liveLeg(o, all); if (ll.late) list.push({ key: o.id + ':o', t: o.tOut, uid: o.uid, msg: `${o.name} — ${o.zone}: لسه ما سلّمش، متأخر ${ll.late} د (الطبيعي ~${ll.exp} د)` }); }
+      if (o.reviewed === 'issue') list.push({ key: o.id + ':rv', t: o.reviewedAt || o.tOut, uid: o.uid, msg: `🧾 ${o.reviewedBy || 'الصيدلية'} علّم على ريسيت ${o.name} (${o.zone}): ${o.reviewNote || 'فيه مشكلة'}` });
       if (L.fast) list.push({ key: o.id + ':f', t: o.tDel, uid: o.uid, msg: `${o.name} — ${o.zone}: داس "سلّمت" بعد ${L.fast} ثانية بس من التصوير (مشكوك)` });
       if (L.delLate) list.push({ key: o.id + ':d', t: o.tDel, uid: o.uid, msg: `${o.name} — ${o.zone}: التسليم اتأخر ${L.delLate} د (الطبيعي ~${L.delExp} د، أخد ${L.del} د)` });
       if (L.retLate) list.push({ key: o.id + ':r', t: o.tRet, uid: o.uid, msg: `${o.name} — رجوع من ${o.zone}: اتأخر ${L.retLate} د (الطبيعي ~${L.retExp} د، أخد ${L.ret} د)` });
@@ -661,7 +722,7 @@ function showAdmin() {
     const tot = l.filter(o => !o.voided && o.status !== 'out').reduce((s, o) => s + (+o.pts || 0), 0);
     $('#olist').innerHTML = `<p class="muted">${l.length} أوردر · ${tot} نقطة محسوبة</p>` + l.map(o => `<div class="order ${o.voided ? 'void' : ''}">
       <div class="info"><div class="zn">${esc(o.zone)} <span class="pill o">${o.pts} ن</span> <span class="pill ${o.voided ? 'r' : st[o.status]?.[0]}">${o.voided ? 'ملغي' : st[o.status]?.[1]}</span></div>
-      <div><span class="amt">${money(o.amount)} ج</span> ${o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>'}${o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : ''}${o.inv ? ` <span class="muted">فاتورة ${esc(o.inv)}</span>` : ''}${invCount[o.inv] > 1 ? ' <span class="pill r">رقم الفاتورة مكرر</span>' : ''}${o.settled ? ' <span class="pill g">اتقفل</span>' : ''}</div>
+      <div><span class="amt">${money(o.amount)} ج</span> ${o.pay === 'paid' ? `<span class="pill g">خالص · ${esc(o.cust || '')}</span>` : '<span class="pill">كاش</span>'}${o.ret ? ` <span class="pill r">مرتجع ${money(o.ret)}</span>` : ''}${o.inv ? ` <span class="muted">فاتورة ${esc(o.inv)}</span>` : ''}${invCount[o.inv] > 1 ? ' <span class="pill r">رقم الفاتورة مكرر</span>' : ''}${o.settled ? ' <span class="pill g">اتقفل</span>' : ''}${o.reviewed === 'ok' ? ` <span class="pill g">✓ راجعها ${esc(o.reviewedBy || '')}</span>` : o.reviewed === 'issue' ? ` <span class="pill r">⚠️ ${esc(o.reviewedBy || '')}: ${esc(o.reviewNote || 'فيه مشكلة')}</span>` : ''}</div>
       <div class="muted">${esc(o.name)} · ${fmtD(o.tOut)} طلع ${fmtT(o.tOut)}${o.tDel ? ` · سلّم ${fmtT(o.tDel)}` : ''}${o.tRet ? ` · رجع ${fmtT(o.tRet)}` : ''}</div>
       ${(() => { const L = LG[o.id]; if (!L) return o.status === 'out' ? (() => { const ll = liveLeg(o, orders); return ll.late ? `<div class="late">⏰ لسه معاه — متأخر ${ll.late} د</div>` : ''; })() : ''; return (L.fast ? `<div class="late">⚡ اتسلّم بعد ${L.fast} ثانية من التصوير — مشكوك</div>` : '') + `<div class="${L.delLate ? 'late' : 'okt'}">مشوار التسليم ${L.del} د (الطبيعي ~${L.delExp})${L.delLate ? ` ⏰ اتأخر ${L.delLate} د` : ' ✓'}</div>` + (L.ret != null ? `<div class="${L.retLate ? 'late' : 'okt'}">الرجوع ${L.ret} د (الطبيعي ~${L.retExp})${L.retLate ? ` ⏰ اتأخر ${L.retLate} د` : ' ✓'}</div>` : ''); })()}
       ${(() => { const mx = mixedRun(o, orders); return mx ? `<div class="late">🧭 الطلعة فيها أكتر من اتجاه: ${mx.map(esc).join(' + ')}</div>` : ''; })()}
@@ -838,17 +899,17 @@ function showAdmin() {
     <div class="card"><h3>المناديب والحسابات</h3><div id="ulist"></div>
       <details><summary><b>➕ إضافة مندوب</b></summary>
       <label>الاسم</label><input id="nn"><div class="row"><div><label>اسم المستخدم (إنجليزي)</label><input id="nu" dir="ltr" autocapitalize="off"></div><div><label>الباسورد</label><input id="np" dir="ltr"></div></div>
-      <div class="row"><div><label>الفرع</label><select id="nb">${BRANCHES.map(b => `<option>${b}</option>`).join('')}</select></div><div><label>الصلاحية</label><select id="nr"><option value="rider">مندوب</option><option value="admin">مدير</option></select></div></div>
+      <div class="row"><div><label>الفرع</label><select id="nb">${[...BRANCHES, 'الكل'].map(b => `<option>${b}</option>`).join('')}</select></div><div><label>الصلاحية</label><select id="nr"><option value="rider">مندوب</option><option value="staff">دكتور (مراجعة الريسيتات)</option><option value="admin">مدير</option></select></div></div>
       <p id="nerr" style="color:var(--bad)"></p><button class="primary" style="width:100%" id="nadd">إضافة</button></details></div>
     <div class="card"><h3>🧭 اتجاهات المناطق</h3><p class="muted">كل سطر: اسم الاتجاه: المناطق مفصولة بـ ، — الطلعة اللي فيها أكتر من اتجاه بيوصل عنها تنبيه. المناطق اللي مش في أي اتجاه (زي افلاين) مش بتتراجع. التوزيع ده مبدئي من عندي — راجعه.</p><textarea id="dt">${esc(Object.entries(CFG.dirs || DEFAULT_DIRS).map(([k, l]) => `${k}: ${l.join('، ')}`).join('\n'))}</textarea><button class="navy" style="margin-top:8px" id="dsave">حفظ الاتجاهات</button><p class="muted" id="dmiss"></p></div>
     <div class="card"><h3>نقط المناطق</h3><p class="muted">كل سطر: النقط: المناطق مفصولة بـ ، — التعديل بيأثر على الأوردرات الجديدة بس.</p><textarea id="zt">${esc(zonesTxt)}</textarea><button class="navy" style="margin-top:8px" id="zsave">حفظ المناطق</button></div>
     <div class="card"><h3>سعر الساعة حسب المركز</h3><p class="muted">بالترتيب من المركز الأول، مفصولين بفاصلة</p><input id="rt" dir="ltr" value="${(CFG.rates || DEFAULT_RATES).join(', ')}"><button class="navy" style="margin-top:8px" id="rsave">حفظ</button></div>
     <div class="card"><h3>تنظيف صور الريسيت</h3><p class="muted">الصور بتاخد مساحة على السيرفر المجاني. امسح صور الفترات القديمة بعد ما تقفل المرتبات (الأوردرات والنقط بتفضل).</p><div class="row">${`<select id="cp">${periodsBack(12).slice(2).map(p => `<option value="${p}">${periodLabel(p)}</option>`).join('')}</select>`}<button class="bad" id="cgo">مسح صور الفترة</button></div></div>`;
     const drawU = () => {
-      $('#ulist').innerHTML = users.sort((a, b) => (a.role > b.role ? 1 : -1)).map(u => `<div class="order"><div class="info"><b>${esc(u.name)}</b> <span class="pill">${u.role === 'admin' ? 'مدير' : 'مندوب'}</span> ${u.active ? '' : '<span class="pill r">موقوف</span>'}<div class="muted" dir="ltr" style="text-align:right">${esc(u.username)} · ${esc(u.branch || '')}</div></div>
+      $('#ulist').innerHTML = users.sort((a, b) => (a.role > b.role ? 1 : -1)).map(u => `<div class="order"><div class="info"><b>${esc(u.name)}</b> <span class="pill">${{ admin: 'مدير', staff: 'دكتور', rider: 'مندوب' }[u.role] || u.role}</span> ${u.active ? '' : '<span class="pill r">موقوف</span>'}<div class="muted" dir="ltr" style="text-align:right">${esc(u.username)} · ${esc(u.branch || '')}</div></div>
       ${u.id !== ME.uid ? `<button class="sm" data-br="${u.id}">الفرع</button><button class="sm ${u.active ? 'bad' : 'ok'}" data-act="${u.id}">${u.active ? 'إيقاف' : 'تفعيل'}</button>` : ''}</div>`).join('');
       $$('[data-act]').forEach(b => b.onclick = () => { const u = users.find(x => x.id === b.dataset.act); fire(B.set('users', u.id, { active: !u.active }, true)); });
-      $$('[data-br]').forEach(b => b.onclick = () => { const u = users.find(x => x.id === b.dataset.br); const nb = BRANCHES[(BRANCHES.indexOf(u.branch) + 1) % BRANCHES.length]; fire(B.set('users', u.id, { branch: nb }, true)); toast(`${u.name} ← فرع ${nb}`); });
+      $$('[data-br]').forEach(b => b.onclick = () => { const u = users.find(x => x.id === b.dataset.br); const BR = u.role === 'staff' ? [...BRANCHES, 'الكل'] : BRANCHES; const nb = BR[(BR.indexOf(u.branch) + 1) % BR.length]; fire(B.set('users', u.id, { branch: nb }, true)); toast(`${u.name} ← فرع ${nb}`); });
     };
     drawU(); settingsUsersHook = drawU;
     $('#nadd').onclick = async () => {
